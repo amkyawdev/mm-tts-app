@@ -172,6 +172,12 @@ class NaraTts {
 
   static Future<void> stop() => _channel.invokeMethod<void>('stop');
 
+  /// On-device state used by the diagnostics panel.
+  static Future<Map<String, String>> diagnostics() async {
+    final map = await _channel.invokeMapMethod<Object?, Object?>('diagnostics');
+    return (map ?? const {}).map((k, v) => MapEntry(k.toString(), v.toString()));
+  }
+
   static Future<NaraPlaybackStatus> status() async {
     final map = await _channel.invokeMapMethod<Object?, Object?>('status');
     return NaraPlaybackStatus.fromMap(map ?? const {});

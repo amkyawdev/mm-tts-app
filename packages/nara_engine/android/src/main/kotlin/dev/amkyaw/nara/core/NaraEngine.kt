@@ -35,6 +35,8 @@ class NaraEngine(
             setIntraOpNumThreads(max(1, threads))
             setInterOpNumThreads(1)
             setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            // keeps peak RSS down on low-RAM phones (the decoder alone is ~106 MB)
+            setCPUArenaAllocator(false)
         }
         encoder = env.createSession(File(voiceDir, "encoder.onnx").absolutePath, options)
         decoder = env.createSession(File(voiceDir, "decoder.onnx").absolutePath, options)
