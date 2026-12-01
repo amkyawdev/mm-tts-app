@@ -1,0 +1,7 @@
+name = "server"
+main = "worker.js"
+compatibility_date = "2026-11-01"
+
+[vars]
+BACKEND = "https://your-backend.example.com"
+# API_KEY = "optional-shared-secret"
