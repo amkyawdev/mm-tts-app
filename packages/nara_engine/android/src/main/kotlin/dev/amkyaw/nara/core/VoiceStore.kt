@@ -3,7 +3,7 @@ package dev.amkyaw.nara.core
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
-import java.net.URL
+import java.net.URI
 
 /** Downloads and validates voice packs from a Hugging Face repository. */
 class VoiceStore(
@@ -38,13 +38,7 @@ class VoiceStore(
         var lastError: IOException? = null
         for (attempt in 0 until 3) {
             try {
-                val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-                    instanceFollowRedirects = true
-                    connectTimeout = 20_000
-                    readTimeout = 60_000
-                    setRequestProperty("User-Agent", "nara-android/1.0")
-                    if (!token.isNullOrBlank()) setRequestProperty("Authorization", "Bearer $token")
-                }
+                val connection = openFollowingRedirects(url)
                 if (connection.responseCode !in 200..299) {
                     throw IOException("HTTP ${connection.responseCode} for ${target.name}")
                 }
@@ -62,6 +56,7 @@ class VoiceStore(
                         }
                     }
                 }
+                connection.disconnect()
                 if (total > 0 && tmp.length() != total) throw IOException("incomplete ${target.name}")
                 if (!tmp.renameTo(target)) throw IOException("cannot move ${target.name}")
                 return
@@ -73,8 +68,40 @@ class VoiceStore(
         throw lastError ?: IOException("download failed")
     }
 
+    /**
+     * Hugging Face answers with 302 for large files and 307 (with a *relative*
+     * Location) for small ones. HttpURLConnection only follows 301/302/303, so
+     * redirects are resolved here instead of relying on the JDK.
+     */
+    private fun openFollowingRedirects(url: String): HttpURLConnection {
+        val originHost = URI(url).host
+        var current = URI(url)
+        repeat(MAX_REDIRECTS) {
+            val connection = (current.toURL().openConnection() as HttpURLConnection).apply {
+                instanceFollowRedirects = false
+                connectTimeout = 20_000
+                readTimeout = 60_000
+                setRequestProperty("User-Agent", "nara-android/1.0")
+                if (!token.isNullOrBlank() && current.host == originHost) {
+                    setRequestProperty("Authorization", "Bearer $token")
+                }
+            }
+            val code = connection.responseCode
+            if (code in 300..399) {
+                val location = connection.getHeaderField("Location")
+                connection.disconnect()
+                if (location.isNullOrBlank()) throw IOException("HTTP $code without Location")
+                current = current.resolve(location)
+                return@repeat
+            }
+            return connection
+        }
+        throw IOException("too many redirects")
+    }
+
     companion object {
         const val DEFAULT_REPO = "amkyawdev/nara-mini-v1-voices"
+        private const val MAX_REDIRECTS = 6
         val VOICES = listOf("shoon", "thazin", "ko-banyar", "htet-myat")
         val LABELS = mapOf(
             "shoon" to "Shoon", "thazin" to "Thazin",

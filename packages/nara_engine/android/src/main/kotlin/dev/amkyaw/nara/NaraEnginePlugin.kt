@@ -2,6 +2,7 @@ package dev.amkyaw.nara
 
 import android.content.Context
 import android.media.MediaPlayer
+import android.util.Log
 import android.os.Handler
 import android.os.Looper
 import dev.amkyaw.nara.core.NaraEngine
@@ -21,6 +22,10 @@ import kotlin.math.min
 /** Bridges the on-device Nara engine to Flutter. */
 class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
+    private companion object {
+        const val TAG = "NaraEngine"
+    }
+
     private lateinit var channel: MethodChannel
     private lateinit var context: Context
     private val worker = Executors.newSingleThreadExecutor()
@@ -30,6 +35,9 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     private var store: VoiceStore? = null
     private var engine: NaraEngine? = null
     private var player: MediaPlayer? = null
+    private var threads = 4
+    private var normalizeNumbers = true
+    private var lastError: String? = null
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
@@ -53,6 +61,7 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
     }.also { phonemizer = it }
 
     override fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
+        Log.i(TAG, "-> ${call.method} ${call.arguments?.let { summarize(it) } ?: ""}")
         try {
             when (call.method) {
                 "voices" -> result.success(voiceList())
@@ -80,11 +89,41 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 "resume" -> { player?.start(); result.success(true) }
                 "stop" -> { stopPlayback(); result.success(true) }
                 "status" -> result.success(playbackStatus())
+                "diagnostics" -> result.success(diagnostics())
                 else -> result.notImplemented()
             }
         } catch (e: Exception) {
+            lastError = "${call.method}: ${e.javaClass.simpleName}: ${e.message}"
+            Log.e(TAG, "call ${call.method} failed", e)
             result.error("nara_error", e.message ?: e.toString(), null)
         }
+    }
+
+    private fun summarize(arguments: Any): String {
+        val text = (arguments as? Map<*, *>)?.toString() ?: arguments.toString()
+        return if (text.length > 120) text.take(120) + "…" else text
+    }
+
+    private fun diagnostics(): Map<String, Any> {
+        val root = store().dir(VoiceStore.VOICES.first()).parentFile
+        val voices = VoiceStore.VOICES.associateWith { id ->
+            VoiceStore.FILES.map { name ->
+                val f = File(store().dir(id), name)
+                "$name=${if (f.isFile) f.length() else -1}"
+            }.joinToString(", ")
+        }
+        val assets = runCatching {
+            context.assets.list("nara")?.sorted()?.joinToString(", ") ?: "none"
+        }.getOrElse { "error: ${it.message}" }
+        return mapOf(
+            "voicesDir" to (root?.absolutePath ?: "?"),
+            "engineVoice" to (engine?.voiceId ?: "none"),
+            "threads" to threads,
+            "lastError" to (lastError ?: "none"),
+            "assets" to assets,
+            "voices" to voices,
+            "sampleRate" to (engine?.sampleRate ?: 0),
+        )
     }
 
     private fun voiceList(): List<Map<String, Any>> = VoiceStore.VOICES.map { id ->
@@ -102,12 +141,19 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         worker.execute {
             try {
                 if (!store().isReady(voice)) throw IllegalStateException("voice '$voice' is not downloaded")
+                this@NaraEnginePlugin.threads = threads
+                this@NaraEnginePlugin.normalizeNumbers = normalizeNumbers
                 if (engine?.voiceId != voice) {
                     engine?.close()
+                    engine = null
+                    Log.i(TAG, "creating engine for '$voice' (threads=$threads)")
                     engine = NaraEngine(store().dir(voice), voice, phonemizer(), threads, normalizeNumbers = normalizeNumbers)
+                    Log.i(TAG, "engine ready for '$voice'")
                 }
                 main.post { result.success(true) }
             } catch (e: Exception) {
+                lastError = "initialize: ${e.javaClass.simpleName}: ${e.message}"
+                Log.e(TAG, "initialize failed", e)
                 main.post { result.error("nara_init", e.message ?: e.toString(), null) }
             }
         }
@@ -127,6 +173,8 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 }
                 main.post { result.success(true) }
             } catch (e: Exception) {
+                lastError = "download($voice): ${e.javaClass.simpleName}: ${e.message}"
+                Log.e(TAG, "download failed for $voice", e)
                 main.post { result.error("nara_download", e.message ?: e.toString(), null) }
             }
         }
@@ -140,7 +188,8 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             try {
                 if (voice != null && engine?.voiceId != voice) {
                     engine?.close()
-                    engine = NaraEngine(store().dir(voice), voice, phonemizer(), 4)
+                    engine = null
+                    engine = NaraEngine(store().dir(voice), voice, phonemizer(), threads, normalizeNumbers = normalizeNumbers)
                 }
                 val active = engine ?: throw IllegalStateException("engine is not initialized")
                 val started = System.currentTimeMillis()
@@ -157,6 +206,8 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 )
                 main.post { result.success(payload) }
             } catch (e: Exception) {
+                lastError = "synthesize: ${e.javaClass.simpleName}: ${e.message}"
+                Log.e(TAG, "synthesis failed", e)
                 main.post { result.error("nara_synth", e.message ?: e.toString(), null) }
             }
         }

@@ -119,15 +119,21 @@ class StudioState extends ChangeNotifier {
 
   Future<void> generate() async {
     if (text.trim().isEmpty || generating) return;
-    if (!ready) {
-      error = 'ရွေးထားတဲ့အသံကို အရင်ဒေါင်းလုပ်ပါ။';
-      notifyListeners();
-      return;
-    }
     generating = true;
     error = null;
     notifyListeners();
     try {
+      if (!ready) {
+        // no voice on disk yet: fetch it, then continue with the same tap
+        final id = voice ?? (voices.isEmpty ? 'shoon' : voices.first.id);
+        await NaraTts.download(id);
+        voices = await NaraTts.voices();
+        await NaraTts.initialize(voice: id, threads: threads);
+        voice = id;
+        downloadingVoice = null;
+        downloadFraction = null;
+        notifyListeners();
+      }
       await NaraTts.stop();
       playing = false;
       final speech = await NaraTts.synthesize(text.trim(), speed: speed, voice: voice);

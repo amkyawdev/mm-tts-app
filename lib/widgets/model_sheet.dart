@@ -75,6 +75,8 @@ Future<void> showModelSheet(BuildContext context, StudioState state) {
               'English pronunciation from CMUdict (BSD-2).',
               style: TextStyle(fontSize: 11, color: StudioColors.muted, height: 1.45),
             ),
+            const SizedBox(height: 14),
+            const _Diagnostics(),
           ],
         ),
       ),
@@ -165,6 +167,84 @@ class _VoiceRow extends StatelessWidget {
               icon: const Icon(Icons.download_rounded),
               color: StudioColors.cyan,
             ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Live engine state, so a failure can be read off the device.
+class _Diagnostics extends StatelessWidget {
+  const _Diagnostics();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: StudioColors.background,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: StudioColors.stroke),
+      ),
+      child: FutureBuilder<Map<String, String>>(
+        future: NaraTts.diagnostics(),
+        builder: (context, snapshot) {
+          if (!snapshot.hasData) {
+            return const Text('reading engine state…',
+                style: TextStyle(fontSize: 11, color: StudioColors.muted));
+          }
+          final data = snapshot.data!;
+          final failed = (data['lastError'] ?? 'none') != 'none';
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text('ENGINE DIAGNOSTICS',
+                  style: TextStyle(
+                      fontSize: 10,
+                      letterSpacing: 1.4,
+                      fontWeight: FontWeight.w700,
+                      color: StudioColors.muted)),
+              const SizedBox(height: 8),
+              for (final key in const [
+                'engineVoice',
+                'sampleRate',
+                'threads',
+                'assets',
+                'voicesDir',
+              ])
+                _row(key, data[key] ?? '-'),
+              _row('lastError', data['lastError'] ?? '-', highlight: failed),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _row(String key, String value, {bool highlight = false}) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 3),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SizedBox(
+            width: 92,
+            child: Text(key,
+                style: const TextStyle(fontSize: 10.5, color: StudioColors.muted)),
+          ),
+          Expanded(
+            child: Text(
+              value,
+              style: TextStyle(
+                fontSize: 10.5,
+                height: 1.35,
+                fontFamily: 'monospace',
+                color: highlight ? const Color(0xFFFB7185) : StudioColors.text,
+              ),
+            ),
+          ),
         ],
       ),
     );
