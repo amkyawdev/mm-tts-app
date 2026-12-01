@@ -217,7 +217,7 @@ class NaraEngine(
 
     companion object {
         const val MAX_PIECES = 200
-        const val DEFAULT_MAX_TOKENS = 96
+        const val DEFAULT_MAX_TOKENS = 64
         private const val MIN_SPLIT_CHARS = 24
 
         fun splitSpeech(text: String, limit: Int = MAX_PIECES): List<String> {

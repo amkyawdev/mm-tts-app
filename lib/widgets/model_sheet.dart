@@ -210,9 +210,15 @@ class _Diagnostics extends StatelessWidget {
               for (final key in const [
                 'engineVoice',
                 'sampleRate',
-                'threads',
+                'maxTokens',
+                'deviceRamMb',
+                'freeRamMb',
+                'lowRam',
                 'assets',
                 'voicesDir',
+                'lastExit',
+                'lastExitWhen',
+                'lastExitDetail',
               ])
                 _row(key, data[key] ?? '-'),
               _row('lastError', data['lastError'] ?? '-', highlight: failed),
