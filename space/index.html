@@ -1,0 +1,206 @@
+<!doctype html>
+<html lang="my"><head><meta charset="utf-8">
+<title>Myanmar TTS</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#07070c;color:#f2f0fa;
+     font:15px/1.65 system-ui,-apple-system,'Noto Sans Myanmar',sans-serif;
+     display:flex;justify-content:center;align-items:flex-start;padding:28px 18px}
+.wrap{width:100%;max-width:760px}
+.brand{display:flex;align-items:center;gap:12px;margin-bottom:22px}
+.logo{width:44px;height:44px;border-radius:13px;background:linear-gradient(135deg,#8b5cf6,#22d3ee);
+      display:grid;place-items:center;font-size:22px}
+h1{font-size:19px;margin:0;letter-spacing:.3px}
+.sub{color:#8c89a6;font-size:12px;margin-top:2px}
+.card{background:#111119;border:1px solid #262636;border-radius:20px;padding:18px;
+      box-shadow:0 18px 40px #0006}
+textarea{width:100%;min-height:150px;background:#07070c;color:#f2f0fa;border:1px solid #2c2c44;
+         border-radius:14px;padding:14px;font:15px/1.7 inherit;resize:vertical}
+textarea:focus{outline:2px solid #8b5cf6aa}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center;margin-top:14px}
+select,input[type=range]{background:#191926;color:#f2f0fa;border:1px solid #33334d;
+                         border-radius:12px;padding:10px 12px;font-size:14px}
+button{border:0;border-radius:14px;padding:13px 20px;font-weight:800;font-size:14px;
+       cursor:pointer;background:linear-gradient(135deg,#8b5cf6,#22d3ee);color:#07070c}
+button:disabled{opacity:.45;cursor:default}
+.ghost{background:#191926;color:#22d3ee;font-weight:600}
+.file{display:inline-block;border-radius:14px;padding:13px 20px;font-size:14px;cursor:pointer}
+audio{width:100%;margin-top:16px}
+.meta{color:#8c89a6;font-size:12px;margin-top:8px;min-height:18px}
+.key{color:#22d3ee}
+code{background:#191926;border:1px solid #262636;border-radius:6px;padding:2px 6px;font-size:12.5px}
+pre{background:#07070c;border:1px solid #262636;border-radius:12px;padding:12px;overflow:auto;
+    font-size:12px;line-height:1.6}
+.err{color:#fb7185}
+</style></head><body><div class="wrap">
+<div class="brand">
+  <div class="logo">🎙️</div>
+  <div><h1>Myanmar TTS</h1><div class="sub">Nara Mini v1 · 24 kHz · REST API + SRT</div></div>
+</div>
+
+<div class="card" style="margin-bottom:16px">
+  <div style="font-size:11px;letter-spacing:1.4px;color:#8c89a6;font-weight:700">API SERVER</div>
+  <div class="row" style="margin-top:10px">
+    <input id="base" type="url" placeholder="https://your-server.example.com"
+           style="flex:1;min-width:220px;background:#07070c;color:#f2f0fa;border:1px solid #2c2c44;border-radius:12px;padding:10px 12px;font-size:13px">
+    <button class="ghost" id="saveBase">Save</button>
+  </div>
+  <div class="meta" id="baseState">Backend မသတ်မှတ်ရသေးပါ — Docker image ကို run ပြီး URL ထည့်ပါ။</div>
+</div>
+
+<div class="card">
+  <textarea id="text">မင်္ဂလာပါ။ ဒီအသံက နားထောင်ကောင်းပါတယ်။</textarea>
+  <div class="row">
+    <select id="voice"></select>
+    <input id="speed" type="range" min="0.6" max="1.6" step="0.1" value="1">
+    <span id="speedLabel" style="color:#8c89a6;font-size:12px">1.0×</span>
+    <div style="flex:1"></div>
+    <button id="go">Generate speech</button>
+  </div>
+  <audio id="player" controls></audio>
+  <div class="row" style="margin-top:12px">
+    <button class="ghost" id="srtBtn">⬇ Download .srt</button>
+    <label class="ghost file">📂 .srt တင် → dub
+      <input id="srtFile" type="file" accept=".srt,.txt" hidden>
+    </label>
+    <div style="flex:1"></div>
+    <span id="meta" class="meta" style="margin:0"></span>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div style="font-size:11px;letter-spacing:1.4px;color:#8c89a6;font-weight:700">REST API</div>
+  <pre>curl -X POST <span class="key">/v1/audio/speech</span> \\
+  -H 'Content-Type: application/json' \\
+  -d '{"input":"မင်္ဂလာပါ။","voice":"shoon","speed":1.0}' \\
+  -o speech.wav
+
+GET <span class="key">/v1/voices</span>     voice list
+GET <span class="key">/health</span>       readiness</pre>
+</div>
+</div>
+<script>
+const $ = (id) => document.getElementById(id);
+let API = localStorage.getItem('nara_api') || '';
+
+function api(path) { return API.replace(/\/$/, '') + path; }
+
+function refreshBase() {
+  $('base').value = API;
+  $('baseState').innerHTML = API
+    ? 'backend: <span style="color:#34d399">' + API + '</span>'
+    : 'Backend မသတ်မှတ်ရသေးပါ — <code>docker run -p 7860:7860</code> ရဲ့ URL ကို အပေါ်မှာ ထည့်ပါ။';
+}
+
+$('saveBase').addEventListener('click', () => {
+  API = $('base').value.trim();
+  localStorage.setItem('nara_api', API);
+  refreshBase();
+  loadVoices();
+});
+refreshBase();
+let ready = [];
+
+async function loadVoices() {
+  if (!API) return;
+  try {
+    const r = await fetch(api('/v1/voices'));
+    const data = await r.json();
+    $('voice').innerHTML = data.voices
+      .map(v => `<option value="${v.id}">${v.name}${v.ready ? '' : ' (downloads on first use)'}</option>`)
+      .join('');
+  } catch (e) { $('meta').textContent = 'voice list failed: ' + e; }
+}
+
+$('speed').addEventListener('input', (e) => {
+  $('speedLabel').textContent = Number(e.target.value).toFixed(1) + '×';
+});
+
+$('go').addEventListener('click', async () => {
+  const text = $('text').value.trim();
+  if (!text) return;
+  if (!API) { $('meta').className = 'meta err'; $('meta').textContent = 'API server URL ကို အပေါ်မှာ ထည့်ပါ'; return; }
+  $('go').disabled = true;
+  const started = Date.now();
+  $('meta').className = 'meta';
+  $('meta').textContent = 'generating… (first request downloads the voice)';
+  try {
+    const r = await fetch(api('/v1/audio/speech'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        input: text,
+        voice: $('voice').value,
+        speed: Number($('speed').value),
+      }),
+    });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    const blob = await r.blob();
+    $('player').src = URL.createObjectURL(blob);
+    $('player').play();
+    $('meta').textContent = `${(blob.size / 1024).toFixed(0)} KB · ${Date.now() - started} ms`;
+  } catch (e) {
+    $('meta').className = 'meta err';
+    $('meta').textContent = 'error: ' + e.message;
+  } finally {
+    $('go').disabled = false;
+  }
+});
+
+function download(blob, name) {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = name;
+  a.click();
+  URL.revokeObjectURL(a.href);
+}
+
+$('srtBtn').addEventListener('click', async () => {
+  const text = $('text').value.trim();
+  if (!text) return;
+  $('meta').textContent = 'timing…';
+  try {
+    const r = await fetch(api('/v1/audio/speech'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        input: text,
+        voice: $('voice').value,
+        speed: Number($('speed').value),
+        response_format: 'srt',
+      }),
+    });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    download(await r.blob(), 'myanmar_tts.srt');
+    $('meta').textContent = '.srt downloaded';
+  } catch (e) {
+    $('meta').className = 'meta err';
+    $('meta').textContent = 'error: ' + e.message;
+  }
+});
+
+$('srtFile').addEventListener('change', async (e) => {
+  const file = e.target.files && e.target.files[0];
+  if (!file) return;
+  $('meta').className = 'meta';
+  $('meta').textContent = 'dubbing ' + file.name + '…';
+  const form = new FormData();
+  form.append('file', file);
+  try {
+    const r = await fetch(
+      api(`/v1/srt/dub?voice=${$('voice').value}&speed=${$('speed').value}`), { method: 'POST', body: form });
+    if (!r.ok) throw new Error((await r.json()).detail || r.statusText);
+    download(await r.blob(), 'dubbed.zip');
+    $('meta').textContent = 'zip downloaded (wav + srt)';
+  } catch (err) {
+    $('meta').className = 'meta err';
+    $('meta').textContent = 'error: ' + err.message;
+  } finally {
+    e.target.value = '';
+  }
+});
+
+loadVoices();
+</script></body></html>

@@ -13,6 +13,11 @@ runs the ONNX graphs fully offline on the phone.
 | Voices | Shoon · Thazin · Ko Banyar · Htet Myat (24 kHz mono) |
 | Runtime | ONNX Runtime 1.31 (CPU), no cloud calls |
 
+## Hosted demo / API
+
+Static Space (web UI, points at any backend): <https://huggingface.co/spaces/amkyawdev/myanmar-tts>
+REST backend (FastAPI + Docker, also with SRT): see `space/`.
+
 ## Release
 
 **1.0.0** — first public build. APKs and SHA-256 hashes:
