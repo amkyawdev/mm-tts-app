@@ -1,20 +1,11 @@
 {
+  "$schema": "https://api.northflank.com/v1/schemas/template",
   "apiVersion": "v1.2",
   "spec": {
     "kind": "Workflow",
     "spec": {
       "type": "sequential",
       "steps": [
-        {
-          "kind": "Project",
-          "ref": "project",
-          "spec": {
-            "name": "Myanmar TTS",
-            "description": "Nara Mini v1 Burmese and English TTS backend, FastAPI on ONNX Runtime",
-            "color": "#0A5BA5",
-            "region": "europe-west"
-          }
-        },
         {
           "kind": "Workflow",
           "spec": {
@@ -35,6 +26,14 @@
                     "instances": 1,
                     "external": {
                       "imagePath": "smartburme/myanmar-tts:latest"
+                    },
+                    "containerSnapshot": {
+                      "capture": {
+                        "onTermination": false,
+                        "retention": {
+                          "maxSnapshots": 10
+                        }
+                      }
                     }
                   },
                   "ports": [
@@ -42,18 +41,35 @@
                       "name": "http",
                       "internalPort": 7860,
                       "public": true,
-                      "protocol": "HTTP"
+                      "protocol": "HTTP",
+                      "security": {
+                        "credentials": [],
+                        "policies": [],
+                        "sso": {}
+                      }
                     }
                   ],
                   "runtimeEnvironment": {
                     "NARA_THREADS": "1"
                   }
-                }
+                },
+                "updateMode": "put"
               }
             ]
           }
         }
       ]
     }
+  },
+  "options": {
+    "autorun": false,
+    "concurrencyPolicy": "allow"
+  },
+  "gitops": {
+    "repoUrl": "https://github.com/amkyawdev/mm-tts-app",
+    "vcsService": "github",
+    "accountLogin": "amkyawdev",
+    "branch": "main",
+    "filePath": "/northflank.json"
   }
 }
