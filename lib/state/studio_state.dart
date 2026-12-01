@@ -111,6 +111,19 @@ class StudioState extends ChangeNotifier {
     }
     booting = false;
     notifyListeners();
+    _reportLastExit();
+  }
+
+  Future<void> _reportLastExit() async {
+    try {
+      final diag = await NaraTts.diagnostics();
+      final exit = diag['lastExit'] ?? 'none';
+      if (exit != 'none' && !exit.startsWith('unsupported')) {
+        notice = 'ပြီးခဲ့တဲ့ run က ရပ်သွားခဲ့တယ်: $exit '
+            '(${diag['lastExitWhen'] ?? ''}) — ⚙ Diagnostics မှာ အပြည့်အစုံ ကြည့်ပါ';
+        notifyListeners();
+      }
+    } catch (_) {}
   }
 
   void setText(String value) {

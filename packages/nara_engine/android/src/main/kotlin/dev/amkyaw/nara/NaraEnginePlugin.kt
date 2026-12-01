@@ -1,6 +1,7 @@
 package dev.amkyaw.nara
 
 import android.app.ActivityManager
+import android.app.ApplicationExitInfo
 import android.content.ContentValues
 import android.content.Context
 import android.media.MediaPlayer
@@ -240,6 +241,44 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         return target.absolutePath
     }
 
+    /** Why the last process died: the only way to see a native crash without a PC. */
+    private fun lastExit(): Map<String, Any> {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return mapOf("lastExit" to "unsupported (Android < 11)")
+        }
+        val reasons = runCatching {
+            val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+            am.getHistoricalProcessExitReasons(context.packageName, 0, 6)
+        }.getOrNull().orEmpty()
+        val exit = reasons.firstOrNull { it.reason != ApplicationExitInfo.REASON_USER_REQUESTED }
+            ?: return mapOf("lastExit" to "none")
+        val code = exit.reason
+        val name = when (code) {
+            ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED (signal ${exit.status})"
+            ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY (system killed for RAM)"
+            ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE (native fault)"
+            ApplicationExitInfo.REASON_CRASH -> "CRASH (java exception)"
+            ApplicationExitInfo.REASON_ANR -> "ANR (not responding)"
+            ApplicationExitInfo.REASON_EXCESSIVE_RESOURCE_USAGE -> "EXCESSIVE_RESOURCE_USAGE"
+            ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "INITIALIZATION_FAILURE"
+            ApplicationExitInfo.REASON_EXIT_SELF -> "EXIT_SELF"
+            else -> "code $code"
+        }
+        val whenText = java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+            .format(java.util.Date(exit.timestamp))
+        val trace = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                exit.traceInputStream?.bufferedReader()?.use { it.readText() }?.take(600)
+            } else null
+        }.getOrNull()
+        return mapOf(
+            "lastExit" to name,
+            "lastExitWhen" to whenText,
+            "lastExitDetail" to (exit.description ?: "-"),
+            "lastExitTrace" to (trace ?: "-"),
+        )
+    }
+
     private fun diagnostics(): Map<String, Any> {
         val root = store().dir(VoiceStore.VOICES.first()).parentFile
         val voices = VoiceStore.VOICES.associateWith { id ->
@@ -268,7 +307,7 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             "lowRam" to info.lowMemory,
             "heapUsedMb" to ((runtime.totalMemory() - runtime.freeMemory()) / (1024 * 1024)),
             "heapMaxMb" to (runtime.maxMemory() / (1024 * 1024)),
-        )
+        ) + lastExit()
     }
 
     private fun voiceList(): List<Map<String, Any>> = VoiceStore.VOICES.map { id ->
@@ -283,7 +322,12 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         val voice = call.argument<String>("voice") ?: VoiceStore.VOICES.first()
         val threads = call.argument<Int>("threads") ?: 4
         val normalizeNumbers = call.argument<Boolean>("normalizeNumbers") ?: true
-        val maxTokens = call.argument<Int>("maxTokens") ?: NaraEngine.DEFAULT_MAX_TOKENS
+        val requested = call.argument<Int>("maxTokens") ?: NaraEngine.DEFAULT_MAX_TOKENS
+        val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mem = ActivityManager.MemoryInfo().also { am.getMemoryInfo(it) }
+        val lowRam = mem.totalMem / (1024 * 1024) < 4096
+        val maxTokens = if (lowRam) minOf(requested, 48) else requested
+        if (lowRam) Log.i(TAG, "low-RAM device (${mem.totalMem / (1024 * 1024)} MB): chunk capped at $maxTokens")
         worker.execute {
             try {
                 if (!store().isReady(voice)) throw IllegalStateException("voice '$voice' is not downloaded")
@@ -365,16 +409,55 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 )
                 main.post { result.success(payload) }
             } catch (e: OutOfMemoryError) {
-                engine?.close()
-                engine = null
-                lastError = "synthesize: OutOfMemoryError - device RAM too small for this chunk"
-                Log.e(TAG, "out of memory during synthesis", e)
-                main.post { result.error("nara_oom", "not enough memory: try shorter text", null) }
+                lastError = "synthesize: OutOfMemoryError - retrying with smaller chunks"
+                Log.e(TAG, "out of memory during synthesis, retrying smaller", e)
+                val retried = retrySmaller(text, speed, voice)
+                if (retried != null) {
+                    main.post { result.success(retried) }
+                } else {
+                    engine?.close()
+                    engine = null
+                    main.post { result.error("nara_oom", "not enough memory: try shorter text", null) }
+                }
             } catch (e: Exception) {
                 lastError = "synthesize: ${e.javaClass.simpleName}: ${e.message}"
                 Log.e(TAG, "synthesis failed", e)
                 main.post { result.error("nara_synth", e.message ?: e.toString(), null) }
             }
+        }
+    }
+
+    /** Halves the chunk size and retries once; returns the payload or null. */
+    private fun retrySmaller(text: String, speed: Float, voice: String?): Map<String, Any>? {
+        val active = engine ?: return null
+        val smaller = (active.maxTokensPerChunk / 2).coerceAtLeast(24)
+        if (smaller == active.maxTokensPerChunk) return null
+        Log.i(TAG, "retrying synthesis with maxTokens=$smaller")
+        engine?.close()
+        engine = null
+        return try {
+            val rebuilt = NaraEngine(
+                store().dir(voice ?: active.voiceId), active.voiceId, phonemizer(), threads,
+                normalizeNumbers = normalizeNumbers, maxTokensPerChunk = smaller,
+            )
+            engine = rebuilt
+            maxTokens = smaller
+            val started = System.currentTimeMillis()
+            val audio = rebuilt.synthesize(text, speed)
+            val outDir = File(context.filesDir, "nara/audio").apply { mkdirs() }
+            val file = File(outDir, "speech_${System.currentTimeMillis()}.wav")
+            dev.amkyaw.nara.core.WavWriter.write(audio, rebuilt.sampleRate, file)
+            mapOf(
+                "path" to file.absolutePath,
+                "durationMs" to (audio.size * 1000L / rebuilt.sampleRate),
+                "elapsedMs" to (System.currentTimeMillis() - started),
+                "phonemes" to rebuilt.phonemes(text),
+                "peaks" to peaks(audio, 160),
+                "retriedWith" to smaller,
+            )
+        } catch (e: Throwable) {
+            Log.e(TAG, "retry failed", e)
+            null
         }
     }
 
