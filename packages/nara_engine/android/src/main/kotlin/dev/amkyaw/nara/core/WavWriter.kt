@@ -12,6 +12,43 @@ object WavWriter {
         file.outputStream().buffered().use { write(samples, sampleRate, it) }
     }
 
+    /** Reads a 16-bit PCM WAV produced by [write]; returns samples and rate. */
+    fun read(file: File): Pair<FloatArray, Int> {
+        val bytes = file.readBytes()
+        require(bytes.size > 44) { "not a wav file" }
+        var offset = 12
+        var rate = 24000
+        var dataStart = -1
+        var dataLength = 0
+        while (offset + 8 <= bytes.size) {
+            val id = String(bytes, offset, 4, Charsets.US_ASCII)
+            val size = (bytes[offset + 4].toInt() and 0xFF) or
+                ((bytes[offset + 5].toInt() and 0xFF) shl 8) or
+                ((bytes[offset + 6].toInt() and 0xFF) shl 16) or
+                ((bytes[offset + 7].toInt() and 0xFF) shl 24)
+            if (id == "fmt ") {
+                rate = (bytes[offset + 12].toInt() and 0xFF) or
+                    ((bytes[offset + 13].toInt() and 0xFF) shl 8) or
+                    ((bytes[offset + 14].toInt() and 0xFF) shl 16) or
+                    ((bytes[offset + 15].toInt() and 0xFF) shl 24)
+            } else if (id == "data") {
+                dataStart = offset + 8
+                dataLength = minOf(size, bytes.size - dataStart)
+                break
+            }
+            offset += 8 + size + (size and 1)
+        }
+        require(dataStart > 0) { "no data chunk" }
+        val count = dataLength / 2
+        val out = FloatArray(count)
+        for (i in 0 until count) {
+            val lo = bytes[dataStart + i * 2].toInt() and 0xFF
+            val hi = bytes[dataStart + i * 2 + 1].toInt()
+            out[i] = ((hi shl 8) or lo).toShort() / 32768f
+        }
+        return out to rate
+    }
+
     fun write(samples: FloatArray, sampleRate: Int, out: OutputStream) {
         val dataSize = samples.size * 2
         val header = ByteArray(44)

@@ -18,6 +18,8 @@ class NaraEngine(
     threads: Int = 4,
     val gapMs: Int = 200,
     val normalizeNumbers: Boolean = true,
+    /** Upper bound on phoneme tokens per decoded chunk; bounds decoder memory. */
+    val maxTokensPerChunk: Int = DEFAULT_MAX_TOKENS,
 ) : Closeable {
 
     private val env: OrtEnvironment = OrtEnvironment.getEnvironment()
@@ -34,7 +36,9 @@ class NaraEngine(
         val options = OrtSession.SessionOptions().apply {
             setIntraOpNumThreads(max(1, threads))
             setInterOpNumThreads(1)
-            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.ALL_OPT)
+            // BASIC keeps the optimizer's transient allocations small; the graphs
+            // are already exported in inference form.
+            setOptimizationLevel(OrtSession.SessionOptions.OptLevel.BASIC_OPT)
             // keeps peak RSS down on low-RAM phones (the decoder alone is ~106 MB)
             setCPUArenaAllocator(false)
         }
@@ -48,7 +52,7 @@ class NaraEngine(
     @Synchronized
     fun synthesize(text: String, speed: Float = 1f): FloatArray {
         require(text.isNotBlank()) { "text must contain speech" }
-        val pieces = splitSpeech(text)
+        val pieces = chunkByTokens(text)
         require(pieces.isNotEmpty()) { "text must contain speech" }
         var total = 0
         val rendered = ArrayList<FloatArray>(pieces.size)
@@ -69,6 +73,45 @@ class NaraEngine(
         }
         for (i in out.indices) out[i] = out[i].coerceIn(-1f, 1f)
         return out
+    }
+
+    /**
+     * Splits text so that no chunk exceeds [maxTokensPerChunk] phonemes. Long
+     * chunks make the decoder allocate hundreds of MB at 24 kHz, which is what
+     * killed the app on low-RAM phones.
+     */
+    fun chunkByTokens(text: String): List<String> {
+        val out = ArrayList<String>()
+        fun add(piece: String) {
+            val trimmed = piece.trim()
+            if (trimmed.isEmpty()) return
+            val tokens = voice.tokenize(phonemizer.phonemes(trimmed, normalizeNumbers)).size
+            if (tokens <= maxTokensPerChunk || trimmed.length <= MIN_SPLIT_CHARS) {
+                out.add(trimmed)
+                return
+            }
+            val (head, tail) = splitHalf(trimmed)
+            if (head.isEmpty() || tail.isEmpty()) {
+                out.add(trimmed)
+                return
+            }
+            add(head)
+            add(tail)
+        }
+        for (piece in splitSpeech(text)) add(piece)
+        return out
+    }
+
+    private fun splitHalf(text: String): Pair<String, String> {
+        val middle = text.length / 2
+        val boundary = text.indexOfLast { it == ' ' || it == '။' || it == '၊' || it == '!' || it == '?' }
+        val cut = when {
+            boundary in 1 until text.length - 1 -> boundary + 1
+            middle in 1 until text.length - 1 -> middle
+            else -> -1
+        }
+        if (cut <= 0) return "" to ""
+        return text.substring(0, cut) to text.substring(cut)
     }
 
     @Synchronized
@@ -174,6 +217,8 @@ class NaraEngine(
 
     companion object {
         const val MAX_PIECES = 200
+        const val DEFAULT_MAX_TOKENS = 96
+        private const val MIN_SPLIT_CHARS = 24
 
         fun splitSpeech(text: String, limit: Int = MAX_PIECES): List<String> {
             val units = ArrayList<String>()

@@ -178,6 +178,45 @@ class NaraTts {
     return (map ?? const {}).map((k, v) => MapEntry(k.toString(), v.toString()));
   }
 
+  /// Encodes a generated WAV to MP3 (128 kbps by default) and returns its path.
+  static Future<String> exportMp3(String wavPath, {int bitRate = 128}) async {
+    final path = await _channel.invokeMethod<String>('exportMp3', {
+      'path': wavPath,
+      'bitRate': bitRate,
+    });
+    if (path == null) throw StateError('mp3 export returned no path');
+    return path;
+  }
+
+  /// Joins several WAV clips into one file with [gapMs] of silence between them.
+  static Future<String> concatWav(List<String> paths, {int gapMs = 200}) async {
+    final path = await _channel.invokeMethod<String>('concatWav', {
+      'paths': paths,
+      'gapMs': gapMs,
+    });
+    if (path == null) throw StateError('concat returned no path');
+    return path;
+  }
+
+  /// Waveform peaks (0..1) of a generated WAV file.
+  static Future<List<double>> peaksOf(String path) async {
+    final raw = await _channel.invokeListMethod<Object?>('peaksOf', {'path': path}) ?? const [];
+    return raw.map((e) => (e as num).toDouble()).toList();
+  }
+
+  /// Copies a generated file into the public Downloads folder.
+  static Future<String> saveToDownloads(String path, {String? name}) async =>
+      await _channel.invokeMethod<String>('saveToDownloads', {
+        'path': path,
+        if (name != null) 'name': name,
+      }) ??
+      path;
+
+  static Future<String?> prefGet(String key) => _channel.invokeMethod<String>('prefGet', {'key': key});
+
+  static Future<void> prefSet(String key, String value) =>
+      _channel.invokeMethod<void>('prefSet', {'key': key, 'value': value});
+
   static Future<NaraPlaybackStatus> status() async {
     final map = await _channel.invokeMapMethod<Object?, Object?>('status');
     return NaraPlaybackStatus.fromMap(map ?? const {});

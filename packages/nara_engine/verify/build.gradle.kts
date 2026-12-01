@@ -11,6 +11,7 @@ repositories {
 
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime:1.31.1")
+    implementation("de.sciss:jump3r:1.0.5")
     testImplementation(kotlin("test"))
     testImplementation("org.junit.jupiter:junit-jupiter:5.11.4")
 }
@@ -23,6 +24,8 @@ sourceSets {
     named("main") {
         kotlin.srcDir("../android/src/main/kotlin")
         kotlin.exclude("**/NaraEnginePlugin.kt")
+        // Android-only shim; the JVM has the real javax.sound.sampled
+        kotlin.exclude("**/javax/**")
     }
     named("test") {
         kotlin.srcDir("src/test/kotlin")
