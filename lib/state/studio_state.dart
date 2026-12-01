@@ -117,6 +117,16 @@ class StudioState extends ChangeNotifier {
   Future<void> _reportLastExit() async {
     try {
       final diag = await NaraTts.diagnostics();
+      final javaCrash = diag['javaCrash'] ?? 'none';
+      if (javaCrash != 'none') {
+        final first = javaCrash.split('\n').firstWhere(
+              (line) => line.contains('Exception') || line.contains('Error'),
+              orElse: () => javaCrash.split('\n').first,
+            );
+        notice = 'ပြီးခဲ့တဲ့ crash: $first — ⚙ Diagnostics မှာ stack ကြည့်ပါ';
+        notifyListeners();
+        return;
+      }
       final exit = diag['lastExit'] ?? 'none';
       if (exit != 'none' && !exit.startsWith('unsupported')) {
         notice = 'ပြီးခဲ့တဲ့ run က ရပ်သွားခဲ့တယ်: $exit '

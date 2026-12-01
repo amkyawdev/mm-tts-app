@@ -31,6 +31,7 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     private companion object {
         const val TAG = "NaraEngine"
+        var crashHandlerInstalled = false
     }
 
     private lateinit var channel: MethodChannel
@@ -50,7 +51,13 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
 
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         context = binding.applicationContext
+        installCrashHandler()
         crashMarker = File(context.filesDir, "nara/synth.lock").apply { parentFile?.mkdirs() }
+        crashLog()?.takeIf { it.isFile }?.let {
+            lastError = "previous Java crash: " + it.readText().lineSequence()
+                .firstOrNull { line -> line.contains("Exception") || line.contains("Error") }
+                .orEmpty()
+        }
         if (crashMarker?.isFile == true) {
             // written before each synthesis and removed on success: if it is still
             // here the previous run killed the process (typically a native OOM)
@@ -153,16 +160,41 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                 }
                 else -> result.notImplemented()
             }
-        } catch (e: Exception) {
+        } catch (e: Throwable) {
             lastError = "${call.method}: ${e.javaClass.simpleName}: ${e.message}"
             Log.e(TAG, "call ${call.method} failed", e)
-            result.error("nara_error", e.message ?: e.toString(), null)
+            runCatching { result.error("nara_error", e.message ?: e.toString(), null) }
         }
     }
 
     private fun summarize(arguments: Any): String {
         val text = (arguments as? Map<*, *>)?.toString() ?: arguments.toString()
         return if (text.length > 120) text.take(120) + "…" else text
+    }
+
+    private fun crashLog() = File(context.filesDir, "nara/crash.log")
+
+    /** Writes uncaught Java exceptions to a file before the process is torn down. */
+    private fun installCrashHandler() {
+        if (crashHandlerInstalled) return
+        crashHandlerInstalled = true
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler(Thread.UncaughtExceptionHandler { thread, error ->
+            runCatching {
+                val file = crashLog() ?: return@runCatching
+                file.parentFile?.mkdirs()
+                file.writeText(
+                    buildString {
+                        append(java.text.SimpleDateFormat("yyyy-MM-dd HH:mm:ss", java.util.Locale.US)
+                            .format(java.util.Date()))
+                        append("  thread=").append(thread.name).append('\n')
+                        append(Log.getStackTraceString(error))
+                    },
+                )
+                Log.e(TAG, "uncaught exception recorded", error)
+            }
+            previous?.uncaughtException(thread, error)
+        })
     }
 
     private fun prefs() = context.getSharedPreferences("nara", Context.MODE_PRIVATE)
@@ -250,8 +282,12 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             val am = context.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
             am.getHistoricalProcessExitReasons(context.packageName, 0, 6)
         }.getOrNull().orEmpty()
-        val exit = reasons.firstOrNull { it.reason != ApplicationExitInfo.REASON_USER_REQUESTED }
-            ?: return mapOf("lastExit" to "none")
+        // most recent exit overall, plus the most recent *abnormal* one
+        val newest = reasons.firstOrNull() ?: return mapOf("lastExit" to "none")
+        val exit = reasons.firstOrNull {
+            it.reason != ApplicationExitInfo.REASON_USER_REQUESTED &&
+                it.reason != ApplicationExitInfo.REASON_EXIT_SELF
+        } ?: newest
         val code = exit.reason
         val name = when (code) {
             ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED (signal ${exit.status})"
@@ -274,9 +310,33 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
         return mapOf(
             "lastExit" to name,
             "lastExitWhen" to whenText,
+            "lastRunExit" to describeExit(newest.reason, newest.status),
+            "lastRunExitWhen" to java.text.SimpleDateFormat("MM-dd HH:mm", java.util.Locale.US)
+                .format(java.util.Date(newest.timestamp)),
             "lastExitDetail" to (exit.description ?: "-"),
             "lastExitTrace" to (trace ?: "-"),
-        )
+        ) + javaCrashInfo()
+    }
+
+    private fun describeExit(code: Int, status: Int): String = when (code) {
+        ApplicationExitInfo.REASON_SIGNALED -> "SIGNALED (signal $status)"
+        ApplicationExitInfo.REASON_LOW_MEMORY -> "LOW_MEMORY"
+        ApplicationExitInfo.REASON_CRASH_NATIVE -> "CRASH_NATIVE"
+        ApplicationExitInfo.REASON_CRASH -> "CRASH (java exception)"
+        ApplicationExitInfo.REASON_ANR -> "ANR"
+        ApplicationExitInfo.REASON_EXIT_SELF -> "normal exit"
+        ApplicationExitInfo.REASON_USER_REQUESTED -> "user closed"
+        else -> "code $code"
+    }
+
+    private fun javaCrashInfo(): Map<String, Any> {
+        val file = crashLog() ?: return mapOf("javaCrash" to "none")
+        if (!file.isFile) return mapOf("javaCrash" to "none")
+        val text = runCatching { file.readText() }.getOrDefault("")
+        if (text.isBlank()) return mapOf("javaCrash" to "none")
+        val whenText = text.lineSequence().firstOrNull().orEmpty()
+        val body = text.lineSequence().drop(1).take(14).joinToString("\n").take(900)
+        return mapOf("javaCrash" to body, "javaCrashWhen" to whenText)
     }
 
     private fun diagnostics(): Map<String, Any> {
@@ -345,7 +405,7 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     Log.i(TAG, "engine ready for '$voice'")
                 }
                 main.post { result.success(true) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 lastError = "initialize: ${e.javaClass.simpleName}: ${e.message}"
                 Log.e(TAG, "initialize failed", e)
                 main.post { result.error("nara_init", e.message ?: e.toString(), null) }
@@ -366,7 +426,7 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     }
                 }
                 main.post { result.success(true) }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 lastError = "download($voice): ${e.javaClass.simpleName}: ${e.message}"
                 Log.e(TAG, "download failed for $voice", e)
                 main.post { result.error("nara_download", e.message ?: e.toString(), null) }
@@ -419,7 +479,7 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
                     engine = null
                     main.post { result.error("nara_oom", "not enough memory: try shorter text", null) }
                 }
-            } catch (e: Exception) {
+            } catch (e: Throwable) {
                 lastError = "synthesize: ${e.javaClass.simpleName}: ${e.message}"
                 Log.e(TAG, "synthesis failed", e)
                 main.post { result.error("nara_synth", e.message ?: e.toString(), null) }

@@ -216,9 +216,13 @@ class _Diagnostics extends StatelessWidget {
                 'lowRam',
                 'assets',
                 'voicesDir',
+                'lastRunExit',
+                'lastRunExitWhen',
                 'lastExit',
                 'lastExitWhen',
                 'lastExitDetail',
+                'javaCrashWhen',
+                'javaCrash',
               ])
                 _row(key, data[key] ?? '-'),
               _row('lastError', data['lastError'] ?? '-', highlight: failed),
