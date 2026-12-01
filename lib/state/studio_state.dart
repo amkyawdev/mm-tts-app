@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:nara_engine/nara_engine.dart';
 
+import '../remote_tts.dart';
 import '../srt.dart';
 
 /// One generated clip shown in the history list.
@@ -58,6 +59,8 @@ class StudioState extends ChangeNotifier {
   ];
 
   List<NaraVoiceInfo> voices = const [];
+  String? serverUrl;
+  bool useServer = false;
   String? voice;
   String text = samplePrompts.first;
   double speed = 1.0;
@@ -98,6 +101,7 @@ class StudioState extends ChangeNotifier {
   Future<void> boot() async {
     booting = true;
     notifyListeners();
+    await _loadSettings();
     await _loadHistory();
     try {
       voices = await NaraTts.voices();
@@ -134,6 +138,36 @@ class StudioState extends ChangeNotifier {
         notifyListeners();
       }
     } catch (_) {}
+  }
+
+  Future<void> _loadSettings() async {
+    try {
+      final saved = await NaraTts.prefGet('server_url');
+      if (saved != null && saved.isNotEmpty) serverUrl = saved;
+      useServer = (await NaraTts.prefGet('use_server')) == '1';
+    } catch (_) {}
+  }
+
+  Future<void> setServer(String url) async {
+    serverUrl = url.trim();
+    try {
+      await NaraTts.prefSet('server_url', serverUrl ?? '');
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> setUseServer(bool value) async {
+    useServer = value;
+    try {
+      await NaraTts.prefSet('use_server', value ? '1' : '0');
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<String> testServer() async {
+    final url = serverUrl;
+    if (url == null || url.isEmpty) throw StateError('server URL is empty');
+    return RemoteTts.health(url);
   }
 
   void setText(String value) {
@@ -203,6 +237,39 @@ class StudioState extends ChangeNotifier {
     notice = null;
     notifyListeners();
     try {
+      final url = serverUrl;
+      if (useServer && url != null && url.isNotEmpty) {
+        try {
+          final remote = await RemoteTts.synthesize(
+            baseUrl: url,
+            text: text.trim(),
+            voice: voice ?? 'shoon',
+            speed: speed,
+          );
+          await NaraTts.stop();
+          playing = false;
+          _addClip(Clip(
+            speech: NaraSpeech(
+              path: remote.path,
+              durationMs: remote.durationMs,
+              elapsedMs: 0,
+              phonemes: 'server · ${Uri.parse(url).host}',
+              peaks: remote.peaks,
+            ),
+            text: text.trim(),
+            voice: voice ?? 'shoon',
+          ));
+          await NaraTts.play(remote.path);
+          playing = true;
+          _startTicker();
+          generating = false;
+          notifyListeners();
+          return;
+        } catch (e) {
+          notice = 'Server မရပါ — on-device နဲ့ ပြန်ထုတ်မယ်';
+          notifyListeners();
+        }
+      }
       await _ensureEngine();
       await NaraTts.stop();
       playing = false;

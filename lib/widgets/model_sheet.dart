@@ -34,6 +34,8 @@ Future<void> showModelSheet(BuildContext context, StudioState state) {
               ),
             ),
             const SizedBox(height: 18),
+            _ServerCard(state: state),
+            const SizedBox(height: 18),
             const Text(
               'Voice packs',
               style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700),
@@ -254,6 +256,116 @@ class _Diagnostics extends StatelessWidget {
                 color: highlight ? const Color(0xFFFB7185) : StudioColors.text,
               ),
             ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+
+/// Lets the studio talk to a remote Myanmar TTS server instead of the phone.
+class _ServerCard extends StatefulWidget {
+  const _ServerCard({required this.state});
+
+  final StudioState state;
+
+  @override
+  State<_ServerCard> createState() => _ServerCardState();
+}
+
+class _ServerCardState extends State<_ServerCard> {
+  late final TextEditingController _controller =
+      TextEditingController(text: widget.state.serverUrl ?? '');
+  String? _status;
+  bool _testing = false;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _save() async {
+    await widget.state.setServer(_controller.text);
+    setState(() => _status = 'saved');
+  }
+
+  Future<void> _test() async {
+    await widget.state.setServer(_controller.text);
+    setState(() {
+      _testing = true;
+      _status = 'testing…';
+    });
+    try {
+      final body = await widget.state.testServer();
+      setState(() => _status = body.length > 120 ? '${body.substring(0, 120)}…' : body);
+    } catch (e) {
+      setState(() => _status = 'failed: $e');
+    } finally {
+      setState(() => _testing = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 12),
+      decoration: BoxDecoration(
+        color: StudioColors.background,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(
+          color: widget.state.useServer ? StudioColors.cyan : StudioColors.stroke,
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              const Text('SERVER MODE',
+                  style: TextStyle(
+                      fontSize: 10,
+                      letterSpacing: 1.4,
+                      fontWeight: FontWeight.w700,
+                      color: StudioColors.muted)),
+              const Spacer(),
+              Switch(
+                value: widget.state.useServer,
+                onChanged: widget.state.setUseServer,
+                activeThumbColor: StudioColors.cyan,
+              ),
+            ],
+          ),
+          TextField(
+            controller: _controller,
+            style: const TextStyle(fontSize: 12),
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            decoration: const InputDecoration(
+              isDense: true,
+              hintText: 'https://xxxx.trycloudflare.com',
+              hintStyle: TextStyle(fontSize: 12, color: StudioColors.muted),
+              border: OutlineInputBorder(),
+            ),
+            onSubmitted: (_) => _save(),
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              TextButton(onPressed: _save, child: const Text('Save')),
+              TextButton(
+                onPressed: _testing ? null : _test,
+                child: const Text('Test'),
+              ),
+              const SizedBox(width: 4),
+              Expanded(
+                child: Text(
+                  _status ?? 'off = on-device · on = server (falls back on-device)',
+                  style: const TextStyle(fontSize: 10.5, color: StudioColors.muted),
+                ),
+              ),
+            ],
           ),
         ],
       ),
