@@ -13,6 +13,13 @@ runs the ONNX graphs fully offline on the phone.
 | Voices | Shoon · Thazin · Ko Banyar · Htet Myat (24 kHz mono) |
 | Runtime | ONNX Runtime 1.31 (CPU), no cloud calls |
 
+## Release
+
+**1.0.0** — first public build. APKs and SHA-256 hashes:
+[`docs/RELEASE_NOTES_1.0.0.md`](docs/RELEASE_NOTES_1.0.0.md).
+Installable builds are published on Hugging Face:
+<https://huggingface.co/amkyawdev/myanmar-tts-app>.
+
 ## What it does
 
 * မြန်မာစာသား → သဘာဝကျသော အသံ (Burmese G2P with lexicon, mined voicing/schwa
