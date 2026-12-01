@@ -1,23 +1,54 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:nara_engine/nara_engine.dart';
 
-/// One generated clip shown in the history strip.
+import '../srt.dart';
+
+/// One generated clip shown in the history list.
 class Clip {
-  Clip({required this.speech, required this.text, required this.voice});
+  Clip({required this.speech, required this.text, required this.voice, DateTime? createdAt})
+      : createdAt = createdAt ?? DateTime.now();
 
   final NaraSpeech speech;
   final String text;
   final String voice;
+  final DateTime createdAt;
+
+  Map<String, dynamic> toJson() => {
+        'path': speech.path,
+        'durationMs': speech.durationMs,
+        'elapsedMs': speech.elapsedMs,
+        'phonemes': speech.phonemes,
+        'peaks': speech.peaks,
+        'text': text,
+        'voice': voice,
+        'createdAt': createdAt.toIso8601String(),
+      };
+
+  factory Clip.fromJson(Map<String, dynamic> json) => Clip(
+        speech: NaraSpeech.fromMap({
+          'path': json['path'],
+          'durationMs': json['durationMs'],
+          'elapsedMs': json['elapsedMs'],
+          'phonemes': json['phonemes'],
+          'peaks': json['peaks'],
+        }),
+        text: json['text'] as String? ?? '',
+        voice: json['voice'] as String? ?? '',
+        createdAt: DateTime.tryParse(json['createdAt'] as String? ?? ''),
+      );
 }
 
-/// Everything the studio screen renders.
 class StudioState extends ChangeNotifier {
   StudioState() {
     _progressSub = NaraTts.downloadProgress.listen(_onProgress);
     _completeSub = NaraTts.playbackComplete.listen((_) => _stopTicker());
   }
+
+  static const historyKey = 'history_v1';
+  static const maxHistory = 30;
 
   static const samplePrompts = <String>[
     'မင်္ဂလာပါ။ ကျွန်တော်နာမည် ကျော်ဇင်ထွန်း ဖြစ်ပါတယ်။',
@@ -36,10 +67,16 @@ class StudioState extends ChangeNotifier {
   bool generating = false;
   bool playing = false;
   String? error;
+  String? notice;
 
   NaraSpeech? current;
   final List<Clip> history = [];
   int historyIndex = 0;
+
+  List<SrtCue> cues = const [];
+  String? srtName;
+  int srtDone = 0;
+  bool srtRunning = false;
 
   double? downloadFraction;
   String? downloadingVoice;
@@ -61,6 +98,7 @@ class StudioState extends ChangeNotifier {
   Future<void> boot() async {
     booting = true;
     notifyListeners();
+    await _loadHistory();
     try {
       voices = await NaraTts.voices();
       final installed = voices.where((v) => v.ready).toList();
@@ -82,6 +120,12 @@ class StudioState extends ChangeNotifier {
 
   void setSpeed(double value) {
     speed = value;
+    notifyListeners();
+  }
+
+  void clearNotice() {
+    notice = null;
+    error = null;
     notifyListeners();
   }
 
@@ -117,39 +161,133 @@ class StudioState extends ChangeNotifier {
     notifyListeners();
   }
 
+  Future<void> _ensureEngine() async {
+    if (ready) return;
+    final id = voice ?? (voices.isEmpty ? 'shoon' : voices.first.id);
+    await NaraTts.download(id);
+    voices = await NaraTts.voices();
+    await NaraTts.initialize(voice: id, threads: threads);
+    voice = id;
+    downloadingVoice = null;
+    downloadFraction = null;
+    notifyListeners();
+  }
+
   Future<void> generate() async {
     if (text.trim().isEmpty || generating) return;
     generating = true;
     error = null;
+    notice = null;
     notifyListeners();
     try {
-      if (!ready) {
-        // no voice on disk yet: fetch it, then continue with the same tap
-        final id = voice ?? (voices.isEmpty ? 'shoon' : voices.first.id);
-        await NaraTts.download(id);
-        voices = await NaraTts.voices();
-        await NaraTts.initialize(voice: id, threads: threads);
-        voice = id;
-        downloadingVoice = null;
-        downloadFraction = null;
-        notifyListeners();
-      }
+      await _ensureEngine();
       await NaraTts.stop();
       playing = false;
       final speech = await NaraTts.synthesize(text.trim(), speed: speed, voice: voice);
-      current = speech;
-      history.insert(0, Clip(speech: speech, text: text.trim(), voice: voice!));
-      if (history.length > 12) history.removeLast();
-      historyIndex = 0;
-      playheadMs = 0;
+      _addClip(Clip(speech: speech, text: text.trim(), voice: voice ?? ''));
       await NaraTts.play(speech.path);
       playing = true;
       _startTicker();
     } catch (e) {
-      error = e.toString();
+      error = _friendly(e);
     }
     generating = false;
     notifyListeners();
+  }
+
+  void _addClip(Clip clip) {
+    current = clip.speech;
+    history.insert(0, clip);
+    if (history.length > maxHistory) history.removeLast();
+    historyIndex = 0;
+    playheadMs = 0;
+    _saveHistory();
+  }
+
+  Future<void> generateFromCues(List<SrtCue> parsed, String name) async {
+    if (parsed.isEmpty || srtRunning) return;
+    srtRunning = true;
+    srtDone = 0;
+    error = null;
+    notice = null;
+    notifyListeners();
+    try {
+      await _ensureEngine();
+      await NaraTts.stop();
+      playing = false;
+      final speeches = <NaraSpeech>[];
+      final paths = <String>[];
+      for (final cue in parsed) {
+        final speech = await NaraTts.synthesize(cue.text, speed: speed, voice: voice);
+        speeches.add(speech);
+        paths.add(speech.path);
+        srtDone++;
+        notifyListeners();
+      }
+      const gapMs = 180;
+      final merged = await NaraTts.concatWav(paths, gapMs: gapMs);
+      final peaks = await NaraTts.peaksOf(merged);
+      final totalMs = speeches.fold<int>(0, (sum, s) => sum + s.durationMs) +
+          gapMs * (speeches.length - 1);
+      final totalRender = speeches.fold<int>(0, (sum, s) => sum + s.elapsedMs);
+      _addClip(Clip(
+        speech: NaraSpeech(
+          path: merged,
+          durationMs: totalMs,
+          elapsedMs: totalRender,
+          phonemes: '${speeches.length} cues · SRT',
+          peaks: peaks,
+        ),
+        text: 'SRT: $name (${speeches.length} cues)',
+        voice: voice ?? '',
+      ));
+      cues = const [];
+      srtName = null;
+      await NaraTts.play(merged);
+      playing = true;
+      _startTicker();
+      notice = 'SRT အသံဖိုင် ဖန်တီးပြီးပါပြီ';
+    } catch (e) {
+      error = _friendly(e);
+    }
+    srtRunning = false;
+    notifyListeners();
+  }
+
+  void setCues(List<SrtCue> parsed, String name) {
+    cues = parsed;
+    srtName = name;
+    notifyListeners();
+  }
+
+  void clearCues() {
+    cues = const [];
+    srtName = null;
+    notifyListeners();
+  }
+
+  /// Encodes the current clip to WAV or MP3 and copies it into Downloads.
+  Future<String> exportCurrent({required bool mp3}) async {
+    final clip = current;
+    if (clip == null) throw StateError('nothing to export');
+    final stamp = DateTime.now();
+    final name = 'myanmar_tts_${stamp.year}${_two(stamp.month)}${_two(stamp.day)}_'
+        '${_two(stamp.hour)}${_two(stamp.minute)}${_two(stamp.second)}';
+    final path = mp3 ? await NaraTts.exportMp3(clip.path) : clip.path;
+    final saved = await NaraTts.saveToDownloads(path, name: '$name.${mp3 ? 'mp3' : 'wav'}');
+    notice = '${mp3 ? 'MP3' : 'WAV'} သိမ်းပြီးပါပြီ';
+    notifyListeners();
+    return saved;
+  }
+
+  String _two(int v) => v.toString().padLeft(2, '0');
+
+  String _friendly(Object e) {
+    final message = e.toString();
+    if (message.contains('nara_oom') || message.contains('not enough memory')) {
+      return 'မမ်မိုရီ မလုံလောက်ပါ။ စာသား အနည်းငယ် ခွဲပြီး ထုတ်ကြည့်ပါ။';
+    }
+    return message;
   }
 
   Future<void> togglePlayback() async {
@@ -166,7 +304,8 @@ class StudioState extends ChangeNotifier {
     notifyListeners();
   }
 
-  void playHistory(int index) async {
+  Future<void> playClip(int index) async {
+    if (index < 0 || index >= history.length) return;
     final clip = history[index];
     historyIndex = index;
     current = clip.speech;
@@ -175,6 +314,19 @@ class StudioState extends ChangeNotifier {
     await NaraTts.play(clip.speech.path);
     playing = true;
     _startTicker();
+    notifyListeners();
+  }
+
+  Future<void> deleteClip(int index) async {
+    if (index < 0 || index >= history.length) return;
+    history.removeAt(index);
+    if (history.isEmpty) {
+      current = null;
+    } else if (index <= historyIndex) {
+      historyIndex = 0;
+      current = history.first.speech;
+    }
+    await _saveHistory();
     notifyListeners();
   }
 
@@ -208,6 +360,25 @@ class StudioState extends ChangeNotifier {
     final total = current?.durationMs ?? 0;
     if (total <= 0) return 0;
     return (playheadMs / total).clamp(0.0, 1.0);
+  }
+
+  Future<void> _saveHistory() async {
+    try {
+      final payload = jsonEncode(history.map((c) => c.toJson()).toList());
+      await NaraTts.prefSet(historyKey, payload);
+    } catch (_) {}
+  }
+
+  Future<void> _loadHistory() async {
+    try {
+      final raw = await NaraTts.prefGet(historyKey);
+      if (raw == null || raw.isEmpty) return;
+      final list = (jsonDecode(raw) as List<dynamic>).cast<Map<String, dynamic>>();
+      history
+        ..clear()
+        ..addAll(list.map(Clip.fromJson));
+      if (history.isNotEmpty) current = history.first.speech;
+    } catch (_) {}
   }
 
   @override

@@ -62,4 +62,5 @@ kotlin {
 
 dependencies {
     implementation("com.microsoft.onnxruntime:onnxruntime-android:1.31.1")
+    implementation("de.sciss:jump3r:1.0.5")
 }

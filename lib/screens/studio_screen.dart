@@ -1,10 +1,15 @@
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 
+import '../srt.dart';
 import '../state/studio_state.dart';
 import '../theme.dart';
 import '../widgets/model_sheet.dart';
 import '../widgets/voice_chip.dart';
 import '../widgets/waveform.dart';
+import 'about_screen.dart';
 
 class StudioScreen extends StatefulWidget {
   const StudioScreen({super.key});
@@ -31,6 +36,46 @@ class _StudioScreenState extends State<StudioScreen> {
     super.dispose();
   }
 
+  Future<void> _pickSrt() async {
+    try {
+      final picked = await FilePickerPlatform.instance.pickFiles(
+        type: FileType.custom,
+        allowedExtensions: const ['srt', 'txt'],
+      );
+      if (picked.isEmpty) return;
+      final file = picked.first;
+      final bytes = await file.xFile.readAsBytes();
+      final cues = parseSrt(utf8.decode(bytes, allowMalformed: true));
+      if (cues.isEmpty) {
+        _snack('SRT ဖိုင်ထဲမှာ စာသား မတွေ့ပါ');
+        return;
+      }
+      _state.setCues(cues, file.name);
+    } catch (e) {
+      _snack('SRT ဖတ်မရပါ: $e');
+    }
+  }
+
+  Future<void> _export({required bool mp3}) async {
+    try {
+      final saved = await _state.exportCurrent(mp3: mp3);
+      _snack('${mp3 ? 'MP3' : 'WAV'} သိမ်းပြီး: $saved');
+    } catch (e) {
+      _snack('သိမ်းမရပါ: $e');
+    }
+  }
+
+  void _snack(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(message, style: const TextStyle(fontSize: 12.5)),
+        backgroundColor: StudioColors.surfaceHigh,
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -46,27 +91,37 @@ class _StudioScreenState extends State<StudioScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     _header(),
-                    const SizedBox(height: 22),
+                    const SizedBox(height: 20),
                     const SectionLabel('Voice'),
                     const SizedBox(height: 10),
                     _voiceStrip(),
-                    const SizedBox(height: 20),
+                    const SizedBox(height: 18),
                     _composer(),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: 14),
+                    _srtCard(),
+                    const SizedBox(height: 14),
                     _generateButton(),
                     if (_state.error != null) ...[
                       const SizedBox(height: 12),
-                      _errorBanner(_state.error!),
+                      _banner(_state.error!, const Color(0xFF2A1218), const Color(0xFF7F1D3A),
+                          const Color(0xFFFB7185), Icons.error_outline_rounded),
                     ],
-                    const SizedBox(height: 20),
+                    if (_state.notice != null) ...[
+                      const SizedBox(height: 12),
+                      _banner(_state.notice!, const Color(0xFF10251C), const Color(0xFF1F6B4A),
+                          const Color(0xFF34D399), Icons.check_circle_outline_rounded),
+                    ],
+                    const SizedBox(height: 18),
                     _outputCard(),
                     if (_state.history.isNotEmpty) ...[
                       const SizedBox(height: 20),
-                      const SectionLabel('Recent'),
+                      SectionLabel('History',
+                          trailing: Text('${_state.history.length}',
+                              style: const TextStyle(fontSize: 11, color: StudioColors.muted))),
                       const SizedBox(height: 10),
-                      _historyStrip(),
+                      _historyList(),
                     ],
-                    const SizedBox(height: 26),
+                    const SizedBox(height: 24),
                     _footer(),
                   ],
                 ),
@@ -82,42 +137,38 @@ class _StudioScreenState extends State<StudioScreen> {
     return Row(
       children: [
         Container(
-          height: 44,
-          width: 44,
+          height: 42,
+          width: 42,
           alignment: Alignment.center,
           decoration: BoxDecoration(
             gradient: StudioColors.primaryGradient,
-            borderRadius: BorderRadius.circular(14),
-            boxShadow: [
-              BoxShadow(color: StudioColors.violet.withValues(alpha: 0.45), blurRadius: 18),
-            ],
+            borderRadius: BorderRadius.circular(13),
+            boxShadow: [BoxShadow(color: StudioColors.violet.withValues(alpha: 0.45), blurRadius: 18)],
           ),
-          child: const Text(
-            'N',
-            style: TextStyle(fontSize: 21, fontWeight: FontWeight.w900, color: Color(0xFF07070C)),
-          ),
+          child: const Icon(Icons.graphic_eq_rounded, size: 22, color: Color(0xFF07070C)),
         ),
-        const SizedBox(width: 12),
+        const SizedBox(width: 11),
         const Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text(
-              'NARA STUDIO',
-              style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, letterSpacing: 1.2),
-            ),
-            Text(
-              'မြန်မာ အသံထုတ်စက် · on-device',
-              style: TextStyle(fontSize: 11.5, color: StudioColors.muted),
-            ),
+            Text('Myanmar TTS App',
+                style: TextStyle(fontSize: 16.5, fontWeight: FontWeight.w800, letterSpacing: 0.2)),
+            Text('ဖုန်းပေါ်မှာတင် အသံထုတ် · 24 kHz',
+                style: TextStyle(fontSize: 11, color: StudioColors.muted)),
           ],
         ),
         const Spacer(),
-        _pill(
-          icon: _state.ready ? Icons.bolt_rounded : Icons.cloud_off_rounded,
-          label: _state.booting ? 'booting' : (_state.ready ? 'engine ready' : 'no voice'),
-          color: _state.ready ? const Color(0xFF34D399) : StudioColors.muted,
+        IconButton(
+          onPressed: () => Navigator.of(context).push(
+            MaterialPageRoute<void>(builder: (_) => const AboutScreen()),
+          ),
+          icon: const Icon(Icons.info_outline_rounded, size: 20),
+          style: IconButton.styleFrom(
+            backgroundColor: StudioColors.surface,
+            side: const BorderSide(color: StudioColors.stroke),
+          ),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         IconButton(
           onPressed: () => showModelSheet(context, _state),
           icon: const Icon(Icons.tune_rounded, size: 20),
@@ -130,30 +181,9 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
-  Widget _pill({required IconData icon, required String label, required Color color}) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-      decoration: BoxDecoration(
-        color: StudioColors.surface,
-        borderRadius: BorderRadius.circular(30),
-        border: Border.all(color: StudioColors.stroke),
-      ),
-      child: Row(
-        children: [
-          Icon(icon, size: 13, color: color),
-          const SizedBox(width: 5),
-          Text(label, style: TextStyle(fontSize: 11, color: color, fontWeight: FontWeight.w600)),
-        ],
-      ),
-    );
-  }
-
   Widget _voiceStrip() {
     if (_state.voices.isEmpty) {
-      return const SizedBox(
-        height: 118,
-        child: Center(child: CircularProgressIndicator(strokeWidth: 2)),
-      );
+      return const SizedBox(height: 118, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
     }
     return SizedBox(
       height: 124,
@@ -187,15 +217,13 @@ class _StudioScreenState extends State<StudioScreen> {
         children: [
           SectionLabel(
             'Text to speech',
-            trailing: Text(
-              '${_controller.text.characters.length} chars',
-              style: const TextStyle(fontSize: 11, color: StudioColors.muted),
-            ),
+            trailing: Text('${_controller.text.characters.length} chars',
+                style: const TextStyle(fontSize: 11, color: StudioColors.muted)),
           ),
           const SizedBox(height: 6),
           TextField(
             controller: _controller,
-            onChanged: (value) => _state.setText(value),
+            onChanged: _state.setText,
             minLines: 4,
             maxLines: 9,
             style: const TextStyle(fontSize: 15.5, height: 1.65),
@@ -240,11 +268,9 @@ class _StudioScreenState extends State<StudioScreen> {
               ),
               SizedBox(
                 width: 42,
-                child: Text(
-                  '${_state.speed.toStringAsFixed(1)}×',
-                  textAlign: TextAlign.right,
-                  style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700),
-                ),
+                child: Text('${_state.speed.toStringAsFixed(1)}×',
+                    textAlign: TextAlign.right,
+                    style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w700)),
               ),
             ],
           ),
@@ -253,8 +279,97 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
+  Widget _srtCard() {
+    final running = _state.srtRunning;
+    final cues = _state.cues;
+    return StudioCard(
+      padding: const EdgeInsets.fromLTRB(18, 14, 18, 14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          SectionLabel(
+            'SRT စာတန်းထိုး',
+            trailing: cues.isEmpty
+                ? null
+                : IconButton(
+                    onPressed: running ? null : _state.clearCues,
+                    icon: const Icon(Icons.close_rounded, size: 16),
+                    color: StudioColors.muted,
+                    padding: EdgeInsets.zero,
+                    constraints: const BoxConstraints(),
+                  ),
+          ),
+          const SizedBox(height: 8),
+          if (cues.isEmpty)
+            Row(
+              children: [
+                const Expanded(
+                  child: Text(
+                    '.srt ဖိုင် တင်ပြီး စာတန်းအားလုံးကို အသံဖိုင်တစ်ခုတည်း ထုတ်နိုင်တယ်။',
+                    style: TextStyle(fontSize: 12, color: StudioColors.muted, height: 1.5),
+                  ),
+                ),
+                const SizedBox(width: 10),
+                OutlinedButton.icon(
+                  onPressed: running ? null : _pickSrt,
+                  icon: const Icon(Icons.upload_file_rounded, size: 16),
+                  label: const Text('Upload'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: StudioColors.cyan,
+                    side: const BorderSide(color: StudioColors.stroke),
+                    textStyle: const TextStyle(fontSize: 12),
+                  ),
+                ),
+              ],
+            )
+          else ...[
+            Text('${_state.srtName ?? 'file.srt'} · ${cues.length} cues',
+                style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+            const SizedBox(height: 8),
+            if (running) ...[
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: _state.srtDone / cues.length,
+                  minHeight: 4,
+                  backgroundColor: StudioColors.stroke,
+                  valueColor: const AlwaysStoppedAnimation(StudioColors.cyan),
+                ),
+              ),
+              const SizedBox(height: 6),
+              Text('ထုတ်နေသည် ${_state.srtDone}/${cues.length}',
+                  style: const TextStyle(fontSize: 11, color: StudioColors.muted)),
+            ] else
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      cues.take(2).map((c) => c.text).join(' · '),
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 11.5, color: StudioColors.muted, height: 1.5),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton(
+                    onPressed: () => _state.generateFromCues(cues, _state.srtName ?? 'file.srt'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: StudioColors.surfaceHigh,
+                      foregroundColor: StudioColors.cyan,
+                      textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w700),
+                    ),
+                    child: const Text('ထုတ်မယ်'),
+                  ),
+                ],
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _generateButton() {
-    final busy = _state.generating;
+    final busy = _state.generating || _state.srtRunning;
     final enabled = !busy && _state.text.trim().isNotEmpty;
     return SizedBox(
       height: 56,
@@ -289,14 +404,9 @@ class _StudioScreenState extends State<StudioScreen> {
                       children: [
                         Icon(Icons.auto_awesome_rounded, size: 19, color: Color(0xFF07070C)),
                         SizedBox(width: 9),
-                        Text(
-                          'Generate speech',
-                          style: TextStyle(
-                            fontSize: 15,
-                            fontWeight: FontWeight.w800,
-                            color: Color(0xFF07070C),
-                          ),
-                        ),
+                        Text('Generate speech',
+                            style: TextStyle(
+                                fontSize: 15, fontWeight: FontWeight.w800, color: Color(0xFF07070C))),
                       ],
                     ),
             ),
@@ -314,10 +424,8 @@ class _StudioScreenState extends State<StudioScreen> {
           children: [
             Icon(Icons.graphic_eq_rounded, size: 30, color: StudioColors.muted.withValues(alpha: 0.6)),
             const SizedBox(height: 8),
-            const Text(
-              'အသံထုတ်ရန် Generate ကို နှိပ်ပါ',
-              style: TextStyle(fontSize: 13, color: StudioColors.muted),
-            ),
+            const Text('အသံထုတ်ရန် Generate ကို နှိပ်ပါ',
+                style: TextStyle(fontSize: 13, color: StudioColors.muted)),
           ],
         ),
       );
@@ -329,15 +437,18 @@ class _StudioScreenState extends State<StudioScreen> {
         children: [
           SectionLabel(
             'Output',
-            trailing: speech == null
-                ? null
-                : _pill(
-                    icon: Icons.speed_rounded,
-                    label: '${speech.realtimeFactor.toStringAsFixed(1)}× realtime',
-                    color: StudioColors.cyan,
-                  ),
+            trailing: PopupMenuButton<bool>(
+              enabled: speech != null,
+              icon: const Icon(Icons.download_rounded, size: 18, color: StudioColors.cyan),
+              tooltip: 'Download',
+              onSelected: (mp3) => _export(mp3: mp3),
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: false, child: Text('Download WAV')),
+                PopupMenuItem(value: true, child: Text('Download MP3')),
+              ],
+            ),
           ),
-          const SizedBox(height: 12),
+          const SizedBox(height: 10),
           if (_state.generating && speech == null)
             const GeneratingBars()
           else if (speech != null)
@@ -369,12 +480,12 @@ class _StudioScreenState extends State<StudioScreen> {
                     children: [
                       Text(
                         '${(speech.durationMs / 1000).toStringAsFixed(2)} s · '
-                        '${_state.voices.isEmpty ? '' : _state.activeVoice?.label ?? ''}',
+                        '${_state.activeVoice?.label ?? ''}',
                         style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                       ),
                       const SizedBox(height: 3),
                       Text(
-                        'rendered in ${speech.elapsedMs} ms',
+                        speech.elapsedMs > 0 ? 'rendered in ${speech.elapsedMs} ms' : speech.phonemes,
                         style: const TextStyle(fontSize: 11.5, color: StudioColors.muted),
                       ),
                     ],
@@ -387,10 +498,8 @@ class _StudioScreenState extends State<StudioScreen> {
                       backgroundColor: StudioColors.surface,
                       title: const Text('Phonemes', style: TextStyle(fontSize: 16)),
                       content: SingleChildScrollView(
-                        child: Text(
-                          speech.phonemes,
-                          style: const TextStyle(fontSize: 13, height: 1.7, color: StudioColors.cyan),
-                        ),
+                        child: Text(speech.phonemes,
+                            style: const TextStyle(fontSize: 13, height: 1.7, color: StudioColors.cyan)),
                       ),
                     ),
                   ),
@@ -404,68 +513,77 @@ class _StudioScreenState extends State<StudioScreen> {
     );
   }
 
-  Widget _historyStrip() {
-    return SizedBox(
-      height: 62,
-      child: ListView.separated(
-        scrollDirection: Axis.horizontal,
-        itemCount: _state.history.length,
-        separatorBuilder: (_, _) => const SizedBox(width: 8),
-        itemBuilder: (context, index) {
-          final clip = _state.history[index];
-          final active = index == _state.historyIndex;
-          return GestureDetector(
-            onTap: () => _state.playHistory(index),
-            child: Container(
-              width: 168,
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-              decoration: BoxDecoration(
-                color: active ? StudioColors.surfaceHigh : StudioColors.surface,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: active ? StudioColors.violet : StudioColors.stroke),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Text(
-                    clip.text,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
-                  ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '${clip.voice} · ${(clip.speech.durationMs / 1000).toStringAsFixed(1)}s',
-                    style: const TextStyle(fontSize: 10.5, color: StudioColors.muted),
-                  ),
-                ],
+  Widget _historyList() {
+    return Column(
+      children: [
+        for (var i = 0; i < _state.history.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: GestureDetector(
+              onTap: () => _state.playClip(i),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                decoration: BoxDecoration(
+                  color: i == _state.historyIndex ? StudioColors.surfaceHigh : StudioColors.surface,
+                  borderRadius: BorderRadius.circular(14),
+                  border: Border.all(
+                      color: i == _state.historyIndex ? StudioColors.violet : StudioColors.stroke),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      i == _state.historyIndex && _state.playing
+                          ? Icons.pause_circle_filled_rounded
+                          : Icons.play_circle_outline_rounded,
+                      size: 22,
+                      color: StudioColors.cyan,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(_state.history[i].text,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600)),
+                          const SizedBox(height: 3),
+                          Text(
+                            '${_state.history[i].voice} · '
+                            '${(_state.history[i].speech.durationMs / 1000).toStringAsFixed(1)}s',
+                            style: const TextStyle(fontSize: 10.5, color: StudioColors.muted),
+                          ),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      onPressed: () => _state.deleteClip(i),
+                      icon: const Icon(Icons.delete_outline_rounded, size: 17),
+                      color: StudioColors.muted,
+                      visualDensity: VisualDensity.compact,
+                    ),
+                  ],
+                ),
               ),
             ),
-          );
-        },
-      ),
+          ),
+      ],
     );
   }
 
-  Widget _errorBanner(String message) {
+  Widget _banner(String message, Color background, Color border, Color icon, IconData glyph) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
       decoration: BoxDecoration(
-        color: const Color(0xFF2A1218),
+        color: background,
         borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFF7F1D3A)),
+        border: Border.all(color: border),
       ),
       child: Row(
         children: [
-          const Icon(Icons.error_outline_rounded, size: 17, color: Color(0xFFFB7185)),
+          Icon(glyph, size: 17, color: icon),
           const SizedBox(width: 9),
-          Expanded(
-            child: Text(
-              message,
-              style: const TextStyle(fontSize: 12, color: Color(0xFFFBCFE8), height: 1.4),
-            ),
-          ),
+          Expanded(child: Text(message, style: TextStyle(fontSize: 12, color: icon, height: 1.4))),
         ],
       ),
     );
@@ -491,21 +609,9 @@ class _StageBackground extends StatelessWidget {
     return Stack(
       children: [
         Container(color: StudioColors.background),
-        Positioned(
-          top: -120,
-          left: -80,
-          child: _glow(const Color(0x558B5CF6), 320),
-        ),
-        Positioned(
-          top: 140,
-          right: -110,
-          child: _glow(const Color(0x3D22D3EE), 280),
-        ),
-        Positioned(
-          bottom: -160,
-          left: 40,
-          child: _glow(const Color(0x2AF472B6), 340),
-        ),
+        Positioned(top: -120, left: -80, child: _glow(const Color(0x558B5CF6), 320)),
+        Positioned(top: 140, right: -110, child: _glow(const Color(0x3D22D3EE), 280)),
+        Positioned(bottom: -160, left: 40, child: _glow(const Color(0x2AF472B6), 340)),
       ],
     );
   }
