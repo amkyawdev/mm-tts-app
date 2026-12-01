@@ -307,12 +307,30 @@ class StudioState extends ChangeNotifier {
       playing = false;
       final speeches = <NaraSpeech>[];
       final paths = <String>[];
+      var skipped = 0;
+      String? firstFailure;
       for (final cue in parsed) {
-        final speech = await NaraTts.synthesize(cue.text, speed: speed, voice: voice);
-        speeches.add(speech);
-        paths.add(speech.path);
+        // cues that are only punctuation/dots produce no phonemes: skip silently
+        final speakable = RegExp(r'[\p{L}\p{N}]', unicode: true).hasMatch(cue.text);
+        if (!speakable) {
+          skipped++;
+          srtDone++;
+          notifyListeners();
+          continue;
+        }
+        try {
+          final speech = await NaraTts.synthesize(cue.text, speed: speed, voice: voice);
+          speeches.add(speech);
+          paths.add(speech.path);
+        } catch (e) {
+          skipped++;
+          firstFailure ??= '$e';
+        }
         srtDone++;
         notifyListeners();
+      }
+      if (paths.isEmpty) {
+        throw StateError(firstFailure ?? 'no cue could be synthesized');
       }
       const gapMs = 180;
       final merged = await NaraTts.concatWav(paths, gapMs: gapMs);
@@ -336,7 +354,10 @@ class StudioState extends ChangeNotifier {
       await NaraTts.play(merged);
       playing = true;
       _startTicker();
-      notice = 'SRT အသံဖိုင် ဖန်တီးပြီးပါပြီ';
+      notice = skipped == 0
+          ? 'SRT အသံဖိုင် ဖန်တီးပြီးပါပြီ'
+          : 'SRT ပြီးပါပြီ — cue $skipped ခု ကျော်သွားတယ်'
+              '${firstFailure == null ? '' : ' ($firstFailure)'}';
     } catch (e) {
       error = _friendly(e);
     }

@@ -482,7 +482,10 @@ class NaraEnginePlugin : FlutterPlugin, MethodChannel.MethodCallHandler {
             } catch (e: Throwable) {
                 lastError = "synthesize: ${e.javaClass.simpleName}: ${e.message}"
                 Log.e(TAG, "synthesis failed", e)
-                main.post { result.error("nara_synth", e.message ?: e.toString(), null) }
+                val where = e.stackTrace.take(4).joinToString(" | ") { "${it.className}.${it.methodName}:${it.lineNumber}" }
+                main.post {
+                    result.error("nara_synth", "${e.javaClass.name}: ${e.message}", where)
+                }
             }
         }
     }
