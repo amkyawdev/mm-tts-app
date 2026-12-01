@@ -21,9 +21,18 @@ Web UI + API contract for **Nara Mini v1** (Kokoro-based Burmese/English TTS,
 
 ## Point the UI at a server
 
-Open this Space, paste your server URL (`http://localhost:7860`,
-`https://my-api.example.com`, …) into **API SERVER → Save**. It is remembered in
-`localStorage`. The same page then drives that backend.
+Three ways, in priority order:
+
+1. `?api=https://my-backend` in the URL (also saved to `localStorage`)
+2. **API SERVER → Save** in the page (saved to `localStorage`)
+3. **`config.json`** in this repo — edit `{"api": "…"}` and the page picks it up
+   on the next load (press **Default** to clear a local override)
+
+> A **static** Space has no server runtime, so Space **Secrets are not readable**
+> here. Secrets only reach a Docker/Gradio Space container. Because of that the
+> backend URL lives in `config.json`; it is public either way (it is an API
+> endpoint, not a credential). Put any shared secret in the Worker's `API_KEY`
+> variable instead.
 
 ## Run the backend
 
