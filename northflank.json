@@ -10,7 +10,7 @@
           "ref": "project",
           "spec": {
             "name": "Myanmar TTS",
-            "description": "Nara Mini v1 Burmese/English TTS backend (FastAPI + ONNX)",
+            "description": "Nara Mini v1 Burmese and English TTS backend, FastAPI on ONNX Runtime",
             "color": "#0A5BA5",
             "region": "europe-west"
           }
