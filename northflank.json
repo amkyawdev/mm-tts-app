@@ -19,17 +19,23 @@
           "kind": "Workflow",
           "spec": {
             "type": "sequential",
-            "context": { "projectId": "${refs.project.id}" },
+            "context": {
+              "projectId": "${refs.project.id}"
+            },
             "steps": [
               {
                 "kind": "DeploymentService",
                 "ref": "nara",
                 "spec": {
                   "name": "nara",
-                  "billing": { "deploymentPlan": "nf-compute-50" },
+                  "billing": {
+                    "deploymentPlan": "nf-compute-50"
+                  },
                   "deployment": {
                     "instances": 1,
-                    "external": { "imagePath": "smartburme/myanmar-tts:latest" }
+                    "external": {
+                      "imagePath": "smartburme/myanmar-tts:latest"
+                    }
                   },
                   "ports": [
                     {
@@ -41,18 +47,7 @@
                   ],
                   "runtimeEnvironment": {
                     "NARA_THREADS": "1"
-                  },
-                  "healthChecks": [
-                    {
-                      "protocol": "HTTP",
-                      "path": "/health",
-                      "port": 7860,
-                      "initialDelaySeconds": 30,
-                      "periodSeconds": 30,
-                      "timeoutSeconds": 10,
-                      "failureThreshold": 3
-                    }
-                  ]
+                  }
                 }
               }
             ]
