@@ -27,11 +27,20 @@ Open this Space, paste your server URL (`http://localhost:7860`,
 
 ## Run the backend
 
+Published image (linux/amd64, ~350 MB on disk):
+
+```sh
+docker run -d --restart=always -p 7860:7860 -v /srv/nara:/data \
+  smartburme/myanmar-tts:latest
+# -> http://localhost:7860
+```
+
+Or build it yourself:
+
 ```sh
 cd docker
 docker build -t myanmar-tts .
 docker run -p 7860:7860 -v $PWD/data:/data myanmar-tts
-# -> http://localhost:7860
 ```
 
 `docker/` contains the full FastAPI service: `app.py`, `Dockerfile`,
